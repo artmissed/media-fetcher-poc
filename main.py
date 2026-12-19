@@ -78,12 +78,41 @@ def send_track(chat_id,track_id):
     t=cache.get(f"trk:{track_id}")
     if not t:
         api("sendMessage",{"chat_id":chat_id,"text":"That result expired — search again."}); return
-    cover=(t.get("artworkUrl100") or "").replace("100x100","600x600")
+    cover=(t.get("artworkUrl100") or "").replace("100x100bb","1200x1200bb")
     caption=f"🎵 {t.get('trackName')}\n👤 {t.get('artistName')}\n💿 {t.get('collectionName')}\n📅 {(t.get('releaseDate') or '')[:4]} • {t.get('primaryGenreName')}"
-    if cover: api("sendPhoto",{"chat_id":chat_id,"photo":cover,"caption":caption})
+    cover_bytes=None
+    try:
+        with urllib.request.urlopen(cover,timeout=20) as r: cover_bytes=r.read()
+        api("sendPhoto",{"chat_id":chat_id},{"photo":("cover.jpg",cover_bytes)})
+        api("sendMessage",{"chat_id":chat_id,"text":caption})
+    except Exception:
+        api("sendMessage",{"chat_id":chat_id,"text":caption})
     if t.get("previewUrl"):
-        api("sendAudio",{"chat_id":chat_id,"audio":t["previewUrl"],"title":t.get("trackName"),"performer":t.get("artistName"),"caption":"30s official preview"})
-    api("sendMessage",{"chat_id":chat_id,"text":f"Official: {t.get('trackViewUrl')}\nSend me a link to media you own/are authorized for and I'll fetch the full file with clean tags + cover."})
+        try:
+            with urllib.request.urlopen(t["previewUrl"],timeout=30) as r: audio=r.read()
+            fname=f"{t.get('artistName')} - {t.get('trackName')}.m4a"
+            path="/tmp/"+fname
+            open(path,"wb").write(audio)
+            try:
+                from mutagen.mp4 import MP4, MP4Cover
+                m=MP4(path); m["\xa9nam"]=t.get("trackName") or ""; m["\xa9ART"]=t.get("artistName") or ""
+                m["\xa9alb"]=t.get("collectionName") or ""; m["\xa9gen"]=t.get("primaryGenreName") or ""
+                m["\xa9day"]=(t.get("releaseDate") or "")[:4]
+                if cover_bytes: m["covr"]=[MP4Cover(cover_bytes,imageformat=MP4Cover.FORMAT_JPEG)]
+                m.save(); audio=open(path,"rb").read()
+            except Exception as e: print("tag",e,flush=True)
+            api("sendAudio",{"chat_id":chat_id,"title":t.get("trackName"),"performer":t.get("artistName"),"caption":"30s official preview"},{"audio":(fname,audio)})
+        except Exception as e:
+            api("sendMessage",{"chat_id":chat_id,"text":f"Preview failed: {e}"})
+    # lyrics via LRCLIB
+    try:
+        q=urllib.parse.urlencode({"artist_name":t.get("artistName"),"track_name":t.get("trackName")})
+        req=urllib.request.Request("https://lrclib.net/api/get?"+q,headers={"User-Agent":"ArmandDownloader/1.0"})
+        with urllib.request.urlopen(req,timeout=20) as r: lyr=json.loads(r.read())
+        text=lyr.get("plainLyrics") or lyr.get("syncedLyrics")
+        if text: api("sendMessage",{"chat_id":chat_id,"text":("📝 Lyrics\n\n"+text)[:4000]})
+    except Exception: pass
+    api("sendMessage",{"chat_id":chat_id,"text":f"Official: {t.get('trackViewUrl')}"})
 
 class H(BaseHTTPRequestHandler):
     def do_GET(self):
