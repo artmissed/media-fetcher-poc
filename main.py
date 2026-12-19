@@ -24,11 +24,12 @@ def turso(sql,args=None):
     req=urllib.request.Request(TURSO_URL+"/v2/pipeline",data=json.dumps(payload).encode(),
         headers={"Authorization":f"Bearer {TURSO_TOKEN}","Content-Type":"application/json"})
     with urllib.request.urlopen(req,timeout=30) as r: return json.loads(r.read())
-def job(chat_id,url):
+def job(chat_id,url,mp3=False):
     with lock:
         try:
-            if url in cache:
-                api("sendDocument",{"chat_id":chat_id,"document":cache[url]}); return
+            key=url+("|mp3" if mp3 else "")
+            if key in cache:
+                api("sendDocument",{"chat_id":chat_id,"document":cache[key]}); return
             api("sendMessage",{"chat_id":chat_id,"text":"Fetching… (authorized sources only, max 45 MB)"})
             turso("INSERT INTO jobs(chat_id,url,status,created) VALUES(?,?,?,?)",[chat_id,url,"running",int(time.time())])
             out=f"/tmp/{uuid.uuid4().hex}.%(ext)s"
@@ -36,7 +37,8 @@ def job(chat_id,url):
             try:
                 import imageio_ffmpeg; ff=imageio_ffmpeg.get_ffmpeg_exe()
             except Exception: pass
-            cmd=["yt-dlp"]+(["--ffmpeg-location",ff] if ff else [])+["--no-playlist","--js-runtimes","deno","--extractor-args","youtube:player_client=default,android","--max-filesize","45M","-f","bv*[height<=720]+ba/b[height<=720]/b","--merge-output-format","mp4","-o",out,url]
+            fmt=["-x","--audio-format","mp3","--audio-quality","192K"] if mp3 else ["-f","bv*[height<=720]+ba/b[height<=720]/b","--merge-output-format","mp4"]
+            cmd=["yt-dlp"]+(["--ffmpeg-location",ff] if ff else [])+["--no-playlist","--js-runtimes","deno","--extractor-args","youtube:player_client=default,android","--max-filesize","45M"]+fmt+["-o",out,url]
             p=subprocess.run(cmd,capture_output=True,text=True,timeout=600)
             files=[f for f in os.listdir("/tmp") if f.startswith(out.split("/")[-1].split(".")[0])]
             if p.returncode!=0 or not files: raise RuntimeError((p.stderr or "download failed")[-300:])
@@ -46,8 +48,8 @@ def job(chat_id,url):
             res=api("sendDocument",{"chat_id":chat_id},{"document":(files[0],content)})
             fid=res.get("result",{}).get("document",{}).get("file_id")
             if fid:
-                cache[url]=fid
-                turso("INSERT OR REPLACE INTO cache(url,file_id) VALUES(?,?)",[url,fid])
+                cache[key]=fid
+                turso("INSERT OR REPLACE INTO cache(url,file_id) VALUES(?,?)",[key,fid])
             os.remove(path)
             turso("UPDATE jobs SET status='done' WHERE url=?",[url])
         except Exception as e:
@@ -63,9 +65,11 @@ class H(BaseHTTPRequestHandler):
         msg=upd.get("message") or {}; text=(msg.get("text") or "").strip(); chat=(msg.get("chat") or {}).get("id")
         if not chat or not text: return
         if text.startswith("/start"):
-            threading.Thread(target=lambda:api("sendMessage",{"chat_id":chat,"text":"Armand Downloader 🎬\nSend me a link to media you own or that's public-domain / Creative Commons / explicitly authorized, and I'll fetch it (max 45 MB)."}),daemon=True).start()
-        elif text.startswith("http"):
-            threading.Thread(target=job,args=(chat,text.split()[0]),daemon=True).start()
+            threading.Thread(target=lambda:api("sendMessage",{"chat_id":chat,"text":"Armand Downloader 🎬\nSend me a link to media you own or that's public-domain / Creative Commons / explicitly authorized, and I'll fetch it (max 45 MB). Add mp3 after a link for audio-only MP3."}),daemon=True).start()
+        elif text.startswith("http") or text.lower().startswith("/mp3"):
+            mp3=text.lower().startswith("/mp3") or " mp3" in text.lower()
+            url=[w for w in text.split() if w.startswith("http")][0]
+            threading.Thread(target=job,args=(chat,url,mp3),daemon=True).start()
         else:
             threading.Thread(target=lambda:api("sendMessage",{"chat_id":chat,"text":"Send a media link and I'll fetch it."}),daemon=True).start()
     def log_message(self,*a): pass
