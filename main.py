@@ -29,24 +29,27 @@ def job(chat_id,url,mp3=False):
         try:
             key=url+("|mp3" if mp3 else "")
             if key in cache:
-                api("sendDocument",{"chat_id":chat_id,"document":cache[key]}); return
+                api("sendAudio" if mp3 else "sendDocument",{"chat_id":chat_id,("audio" if mp3 else "document"):cache[key]}); return
             api("sendMessage",{"chat_id":chat_id,"text":"Fetching… (authorized sources only, max 45 MB)"})
             turso("INSERT INTO jobs(chat_id,url,status,created) VALUES(?,?,?,?)",[chat_id,url,"running",int(time.time())])
-            out=f"/tmp/{uuid.uuid4().hex}.%(ext)s"
+            out="/tmp/%(title).80s.%(ext)s"
             ff=""
             try:
                 import imageio_ffmpeg; ff=imageio_ffmpeg.get_ffmpeg_exe()
             except Exception: pass
             fmt=["-x","--audio-format","mp3","--audio-quality","192K"] if mp3 else ["-f","bv*[height<=720]+ba/b[height<=720]/b","--merge-output-format","mp4"]
-            cmd=["yt-dlp"]+(["--ffmpeg-location",ff] if ff else [])+["--no-playlist","--js-runtimes","deno","--extractor-args","youtube:player_client=default,android","--max-filesize","45M"]+fmt+["-o",out,url]
+            cmd=["yt-dlp"]+(["--ffmpeg-location",ff] if ff else [])+["--no-playlist","--js-runtimes","deno","--extractor-args","youtube:player_client=default,android","--max-filesize","45M","--embed-metadata","--embed-thumbnail","--parse-metadata","%(artist,uploader)s:%(meta_artist)s"]+fmt+["-o",out,url]
             p=subprocess.run(cmd,capture_output=True,text=True,timeout=600)
-            files=[f for f in os.listdir("/tmp") if f.startswith(out.split("/")[-1].split(".")[0])]
+            files=sorted([f for f in os.listdir("/tmp") if f.rsplit(".",1)[-1] in ("mp3","mp4","m4a","webm")],key=lambda f:os.path.getmtime("/tmp/"+f),reverse=True)
             if p.returncode!=0 or not files: raise RuntimeError((p.stderr or "download failed")[-300:])
             path="/tmp/"+files[0]
             if os.path.getsize(path)>MAX_BYTES: raise RuntimeError("file over 45 MB limit")
             with open(path,"rb") as f: content=f.read()
-            res=api("sendDocument",{"chat_id":chat_id},{"document":(files[0],content)})
-            fid=res.get("result",{}).get("document",{}).get("file_id")
+            if mp3:
+                res=api("sendAudio",{"chat_id":chat_id,"title":files[0].rsplit(".",1)[0]},{"audio":(files[0],content)})
+            else:
+                res=api("sendDocument",{"chat_id":chat_id},{"document":(files[0],content)})
+            fid=(res.get("result",{}).get("audio") or res.get("result",{}).get("document") or {}).get("file_id")
             if fid:
                 cache[key]=fid
                 turso("INSERT OR REPLACE INTO cache(url,file_id) VALUES(?,?)",[key,fid])
@@ -55,6 +58,33 @@ def job(chat_id,url,mp3=False):
         except Exception as e:
             try: api("sendMessage",{"chat_id":chat_id,"text":f"Couldn't fetch that: {e}"})
             except Exception: pass
+
+def search_music(chat_id,query):
+    try:
+        q=urllib.parse.urlencode({"term":query,"media":"music","entity":"song","limit":8})
+        with urllib.request.urlopen("https://itunes.apple.com/search?"+q,timeout=20) as r:
+            results=json.loads(r.read()).get("results",[])
+        if not results:
+            api("sendMessage",{"chat_id":chat_id,"text":"No results found."}); return
+        buttons=[]
+        for i,t in enumerate(results):
+            label=f"• {t.get('trackTimeMillis',0)//60000}:{(t.get('trackTimeMillis',0)//1000)%60:02d} • {t.get('trackName')} — {t.get('artistName')}"
+            buttons.append([{"text":label[:60],"callback_data":f"trk:{t.get('trackId')}"}])
+            cache[f"trk:{t.get('trackId')}"]=t
+        api("sendMessage",{"chat_id":chat_id,"text":f"🔎 {query}","reply_markup":json.dumps({"inline_keyboard":buttons})})
+    except Exception as e:
+        api("sendMessage",{"chat_id":chat_id,"text":f"Search failed: {e}"})
+def send_track(chat_id,track_id):
+    t=cache.get(f"trk:{track_id}")
+    if not t:
+        api("sendMessage",{"chat_id":chat_id,"text":"That result expired — search again."}); return
+    cover=(t.get("artworkUrl100") or "").replace("100x100","600x600")
+    caption=f"🎵 {t.get('trackName')}\n👤 {t.get('artistName')}\n💿 {t.get('collectionName')}\n📅 {(t.get('releaseDate') or '')[:4]} • {t.get('primaryGenreName')}"
+    if cover: api("sendPhoto",{"chat_id":chat_id,"photo":cover,"caption":caption})
+    if t.get("previewUrl"):
+        api("sendAudio",{"chat_id":chat_id,"audio":t["previewUrl"],"title":t.get("trackName"),"performer":t.get("artistName"),"caption":"30s official preview"})
+    api("sendMessage",{"chat_id":chat_id,"text":f"Official: {t.get('trackViewUrl')}\nSend me a link to media you own/are authorized for and I'll fetch the full file with clean tags + cover."})
+
 class H(BaseHTTPRequestHandler):
     def do_GET(self):
         b=json.dumps({"ok":True,"bot":"ArmandDownloadBot","ts":time.time()}).encode()
@@ -62,6 +92,9 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         n=int(self.headers.get("Content-Length",0)); upd=json.loads(self.rfile.read(n) or b"{}")
         self.send_response(200);self.end_headers();self.wfile.write(b'{"ok":true}')
+        cb=upd.get("callback_query") or {}
+        if cb:
+            threading.Thread(target=send_track,args=(cb["message"]["chat"]["id"],cb.get("data","").split(":",1)[-1]),daemon=True).start(); return
         msg=upd.get("message") or {}; text=(msg.get("text") or "").strip(); chat=(msg.get("chat") or {}).get("id")
         if not chat or not text: return
         if text.startswith("/start"):
@@ -70,8 +103,12 @@ class H(BaseHTTPRequestHandler):
             mp3=text.lower().startswith("/mp3") or " mp3" in text.lower()
             url=[w for w in text.split() if w.startswith("http")][0]
             threading.Thread(target=job,args=(chat,url,mp3),daemon=True).start()
+        elif text.lower().startswith("/search "):
+            threading.Thread(target=search_music,args=(chat,text[8:]),daemon=True).start()
+        elif not text.startswith("/"):
+            threading.Thread(target=search_music,args=(chat,text),daemon=True).start()
         else:
-            threading.Thread(target=lambda:api("sendMessage",{"chat_id":chat,"text":"Send a media link and I'll fetch it."}),daemon=True).start()
+            threading.Thread(target=lambda:api("sendMessage",{"chat_id":chat,"text":"Send a song/artist name to search, or a media link to fetch."}),daemon=True).start()
     def log_message(self,*a): pass
 if __name__=="__main__":
     try:
