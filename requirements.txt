@@ -1,2 +1,1 @@
-yt-dlp
-imageio-ffmpeg
+yt-dlp[default]

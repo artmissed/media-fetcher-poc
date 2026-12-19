@@ -36,7 +36,7 @@ def job(chat_id,url):
             try:
                 import imageio_ffmpeg; ff=imageio_ffmpeg.get_ffmpeg_exe()
             except Exception: pass
-            cmd=["yt-dlp"]+(["--ffmpeg-location",ff] if ff else [])+["--no-playlist","--max-filesize","45M","-f","bv*[height<=720]+ba/b[height<=720]/b","--merge-output-format","mp4","-o",out,url]
+            cmd=["yt-dlp"]+(["--ffmpeg-location",ff] if ff else [])+["--no-playlist","--js-runtimes","deno","--extractor-args","youtube:player_client=default,android","--max-filesize","45M","-f","bv*[height<=720]+ba/b[height<=720]/b","--merge-output-format","mp4","-o",out,url]
             p=subprocess.run(cmd,capture_output=True,text=True,timeout=600)
             files=[f for f in os.listdir("/tmp") if f.startswith(out.split("/")[-1].split(".")[0])]
             if p.returncode!=0 or not files: raise RuntimeError((p.stderr or "download failed")[-300:])
