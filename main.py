@@ -59,6 +59,39 @@ def job(chat_id,url,mp3=False):
             try: api("sendMessage",{"chat_id":chat_id,"text":f"Couldn't fetch that: {e}"})
             except Exception: pass
 
+
+LEGAL="""Legal Information
+
+What this service does
+@ArmandDownloadBot is a search and retrieval tool. It locates media that is already publicly accessible on third-party platforms and delivers it to the user who requested it. We do not operate a public catalogue, we do not index content for others to browse, and we do not publish content publicly: media is delivered only in the chat it was requested from. Files are fetched on demand at the direct request of a user. A file that has already been delivered may be reused to serve a later identical request instead of being downloaded again; any such copy is removed once we receive a valid notice.
+
+Copyright complaints
+We respect intellectual property rights and act on valid notices. Send your notice with the subject "Copyright notice" via the bot owner contact listed in this bot's profile.
+
+A valid notice must contain:
+1. Identification of the work — title, author, and a link to the original or other proof of rights.
+2. Identification of the material at issue — the exact link, track title, or query.
+3. Your contact details: full name or company name, email, phone.
+4. A statement of good faith belief that the use is not authorized.
+5. A statement that the information is accurate and you are the rights holder or authorized to act for them.
+6. Your signature, physical or electronic.
+
+We respond within 5 business days. Material covered by a valid notice is removed from cache and blocked from further retrieval. Incomplete notices cannot be processed. Notices containing knowingly false statements will be rejected.
+
+Counter-notice
+If your material was blocked in error, write to the same contact with identification of the blocked material, a statement that the block was a mistake, your name/contact, and signature.
+
+Repeat infringement
+We terminate access for users who systematically use it to infringe copyright.
+
+Your responsibility
+You are responsible for your own use, including copyright law of your country and source platform terms. Copies are for personal use; obtain a license before commercial use.
+
+Disclaimer
+Provided "as is", without warranties. We neither endorse nor encourage copyright infringement.
+
+Last updated: 19 December 2026"""
+
 def search_music(chat_id,query):
     try:
         q=urllib.parse.urlencode({"term":query,"media":"music","entity":"song","limit":8})
@@ -126,7 +159,9 @@ class H(BaseHTTPRequestHandler):
             threading.Thread(target=send_track,args=(cb["message"]["chat"]["id"],cb.get("data","").split(":",1)[-1]),daemon=True).start(); return
         msg=upd.get("message") or {}; text=(msg.get("text") or "").strip(); chat=(msg.get("chat") or {}).get("id")
         if not chat or not text: return
-        if text.startswith("/start"):
+        if text.startswith("/legal"):
+            threading.Thread(target=lambda:api("sendMessage",{"chat_id":chat,"text":LEGAL}),daemon=True).start()
+        elif text.startswith("/start"):
             threading.Thread(target=lambda:api("sendMessage",{"chat_id":chat,"text":"Armand Downloader 🎬\nSend me a link to media you own or that's public-domain / Creative Commons / explicitly authorized, and I'll fetch it (max 45 MB). Add mp3 after a link for audio-only MP3."}),daemon=True).start()
         elif text.startswith("http") or text.lower().startswith("/mp3"):
             mp3=text.lower().startswith("/mp3") or " mp3" in text.lower()
@@ -144,4 +179,7 @@ if __name__=="__main__":
         turso("CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY,chat_id TEXT,url TEXT,status TEXT,created INTEGER)")
         turso("CREATE TABLE IF NOT EXISTS cache(url TEXT PRIMARY KEY,file_id TEXT)")
     except Exception as e: print("turso init",e,flush=True)
+    try:
+        api("setMyCommands",{"commands":json.dumps([{"command":"start","description":"Start"},{"command":"search","description":"Search music"},{"command":"mp3","description":"Fetch link as MP3"},{"command":"legal","description":"Legal info"}])})
+    except Exception as e: print("commands",e,flush=True)
     ThreadingHTTPServer(("0.0.0.0",int(os.environ.get("PORT",8080))),H).serve_forever()
