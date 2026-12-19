@@ -66,7 +66,7 @@ What this service does
 @ArmandDownloadBot is a search and retrieval tool. It locates media that is already publicly accessible on third-party platforms and delivers it to the user who requested it. We do not operate a public catalogue, we do not index content for others to browse, and we do not publish content publicly: media is delivered only in the chat it was requested from. Files are fetched on demand at the direct request of a user. A file that has already been delivered may be reused to serve a later identical request instead of being downloaded again; any such copy is removed once we receive a valid notice.
 
 Copyright complaints
-We respect intellectual property rights and act on valid notices. Send your notice with the subject "Copyright notice" via the bot owner contact listed in this bot's profile.
+We respect intellectual property rights and act on valid notices. Send your notice with the subject "Copyright notice" to contact@davidallme.loc.cc.
 
 A valid notice must contain:
 1. Identification of the work — title, author, and a link to the original or other proof of rights.
